@@ -1,6 +1,21 @@
 # Django Application
 
-Dockerized Django web application with Nginx and PostgreSQL. Intended to be built and deployed via a CI/CD pipeline defined in the `Jenkinsfile`.
+Dockerized Django web application with Nginx and PostgreSQL. Part of a GitOps CI/CD pipeline — this repository contains the application code and `Jenkinsfile`. Infrastructure code (Terraform, Helm charts, Argo CD) lives in a separate repository.
+
+## CI/CD Flow
+
+```
+Push to main
+      │
+      ▼
+  Jenkins (EKS pod, polls every 5 min)
+  ├── Kaniko: docker build → ECR push (tag v1.0.<BUILD_NUMBER>)
+  └── Git: update image tag in infra repo → push
+      │
+      ▼
+  Argo CD (watches infra repo)
+  └── Helm sync → Kubernetes Deployment updated
+```
 
 ## Local Development
 
@@ -27,15 +42,18 @@ The application is available at **http://localhost**.
 └── .env.example
 ```
 
-## CI/CD
+## Pipeline Stages
 
-The `Jenkinsfile` defines a Jenkins pipeline that runs inside the Kubernetes cluster:
+The `Jenkinsfile` runs inside the Kubernetes cluster using dedicated containers per stage:
 
-1. **Build & Push** — Kaniko builds the Docker image and pushes it to Amazon ECR with tag `v1.0.<BUILD_NUMBER>`
-2. **Update chart** — clones the infrastructure repository, updates the Helm chart image tag in `values.yaml`, and pushes the change
+1. **Resolve ECR Registry** — `aws-cli` container gets the account ID via Pod Identity and writes ECR credentials to a shared volume
+2. **Build & Push** — Kaniko reads credentials from the shared volume, builds the Docker image, and pushes it to ECR with tag `v1.0.<BUILD_NUMBER>`
+3. **Update chart** — `alpine/git` clones the infra repository, updates `image.repository` and `tag` in `Project/charts/django-app/values.yaml`, commits and pushes
 
-Argo CD in the infrastructure repository picks up the tag change and rolls out the new image automatically.
+Argo CD detects the git change and automatically rolls out the new image.
 
-> Infrastructure code (Terraform, Helm charts, Argo CD config) lives in a separate repository.
+## Requirements
 
-> **Note — single-repo branch strategy:** In this project, two branches of the same repository simulate a two-repo GitOps setup: `lesson-4` acts as the application repository and `lesson-8-9` acts as the infrastructure repository. In production, these would be separate repositories with separate access controls, credentials, and webhooks per team.
+- Jenkins deployed on EKS with a service account that has ECR push permissions via **EKS Pod Identity**
+- GitHub credentials stored in a Kubernetes Secret (`jenkins-github-creds`), injected via JCasC — not stored in this repository
+- Infrastructure repository with Helm chart and Argo CD Application configured
