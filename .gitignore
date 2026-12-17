@@ -12,3 +12,4 @@ django/db.sqlite3
 # Virtual env
 venv/
 .venv/
+.DS_Store
